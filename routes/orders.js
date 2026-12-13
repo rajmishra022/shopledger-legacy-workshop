@@ -5,6 +5,7 @@ var pricing = require('../lib/pricing');
 var coupons = require('../lib/coupons');
 var orders = require('../lib/orders');
 var ledger = require('../lib/ledger');
+var tax = require('../lib/tax');
 
 var router = express.Router();
 
@@ -40,18 +41,33 @@ router.post('/orders', function (req, res) {
     if (!p) {
       return res.status(400).json({ error: 'Unknown product ID ' + body.items[i].id });
     }
-    var q = parseInt(body.items[i].qty, 10);
-    if (!q || q < 1) q = 1;
+    var q = Number(body.items[i].qty);
+    if (!Number.isSafeInteger(q) || q < 1) {
+      return res.status(400).json({ error: 'Quantity for product ' + p.id + ' must be a positive whole number' });
+    }
 
-    // Note: hsn is stored on line items; tax slab is resolved via lib/tax.js
-    items.push({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      hsn: p.hsn,
-      price: p.price,
-      qty: q
-    });
+    // Merge duplicate product IDs so stock is checked against the combined quantity.
+    var existing = null;
+    for (var j = 0; j < items.length; j++) {
+      if (items[j].id === p.id) {
+        existing = items[j];
+        break;
+      }
+    }
+    if (existing) {
+      existing.qty += q;
+    } else {
+      // Snapshot the resolved rate so later tax config changes don't rewrite this sale.
+      items.push({
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        hsn: p.hsn,
+        gstRate: tax.getRateForItem(p),
+        price: p.price,
+        qty: q
+      });
+    }
   }
 
   var stock = inventory.check(db.products, items);
